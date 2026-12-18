@@ -1,0 +1,6 @@
+{
+  "name": "GetOnIt — AI Team Task Tracker",
+  "description": "AI-assisted hackathon and student engineering task tracker with smart meeting-notes import, deadline monitoring, team workload breakdown, project health audits, CSV export, and Firebase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
