@@ -34,6 +34,7 @@ import { FirestoreDataAdapter } from './services/firestoreAdapter';
 import { getFirebaseServices, isFirebaseConfigured } from './services/firebaseConfig';
 import { runProjectHealthAudit } from './services/aiClient';
 import { connectProjectSocket, postProjectChatMessage } from './services/realtimeClient';
+import { apiFetch, getFirebaseIdToken, isRemoteApiConfigured } from './services/apiBase';
 import { computeProjectMetrics } from './utils/taskMetrics';
 import {
   ADMIN_PARTICIPANT_ID,
@@ -258,38 +259,56 @@ export default function App() {
     [projects, activeProjectId]
   );
 
-  // Mirror Firestore cloud workspace into the local Express portal server so ?portal=<token> links stay live
   useEffect(() => {
     if (
+      !isRemoteApiConfigured() ||
       syncMode !== 'cloud_synced' ||
       loading ||
-      projects.length === 0 ||
-      typeof window === 'undefined' ||
-      window.location.protocol === 'about:'
+      projects.length === 0
     ) {
       return;
     }
-    void fetch('/api/workspace/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        projects,
-        membersByProject,
-        tasksByProject,
-        updatesByProject,
-        messagesByProject,
-      }),
-    }).catch(() => undefined);
-  }, [syncMode, loading, projects, membersByProject, tasksByProject, updatesByProject, messagesByProject]);
+
+    let cancelled = false;
+    void apiFetch('/api/workspace/sync', { method: 'POST' })
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Workspace refresh failed with HTTP ${response.status}.`);
+        }
+        if (!cancelled) setSyncError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setSyncError(err instanceof Error ? err.message : 'Unable to refresh workspace connections.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    syncMode,
+    loading,
+    projects,
+    membersByProject,
+    tasksByProject,
+    updatesByProject,
+    messagesByProject,
+  ]);
 
   // Connect Admin WebSocket to receive real-time member updates, task statuses, and chat messages
   useEffect(() => {
     if (portalToken || !activeProject) return;
+    if (isRemoteApiConfigured() && activeAdapter.mode !== 'cloud') {
+      setWsConnected(false);
+      return;
+    }
     const projectId = activeProject.id;
 
     const conn = connectProjectSocket({
       projectId,
       actorId: ADMIN_PARTICIPANT_ID,
+      getAuthToken: activeAdapter.mode === 'cloud' ? getFirebaseIdToken : undefined,
       onStatusChange: setWsConnected,
       onEvent: (event) => {
         if (event.type === 'room:joined' || event.type === 'presence:update') {
@@ -666,19 +685,6 @@ export default function App() {
   const handleSendAdminChat = async (input: ChatMessageInput) => {
     if (!activeProject) return;
     const adminParticipant = chatParticipants[0];
-    if (activeAdapter.mode === 'cloud') {
-      const sent = await activeAdapter.sendChatMessage(
-        activeProject.id,
-        adminParticipant,
-        input
-      );
-      setMessagesByProject((prev) => ({
-        ...prev,
-        [activeProject.id]: upsertChatMessage(prev[activeProject.id] ?? [], sent),
-      }));
-      return;
-    }
-
     try {
       const sent = await postProjectChatMessage(
         activeProject.id,

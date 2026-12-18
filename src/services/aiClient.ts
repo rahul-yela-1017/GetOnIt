@@ -11,6 +11,7 @@ import {
   aiParsedTasksResponseSchema,
 } from '../schemas/validation';
 import { getFirebaseServices } from './firebaseConfig';
+import { apiFetch } from './apiBase';
 import { buildManualAuditFallback, mapParsedTasksToCandidates } from '../utils/aiMatcher';
 import { formatLocalDateIso } from '../utils/taskMetrics';
 
@@ -27,6 +28,12 @@ export class AiServiceError extends Error {
 }
 
 function classifyServerError(status: number, bodyErrorCode?: string, message?: string): AiServiceError {
+  if (status === 401) {
+    return new AiServiceError(
+      'UNCONFIGURED',
+      message || 'Sign in with Firebase to use server-side AI in the deployed app.'
+    );
+  }
   if (status === 503 || bodyErrorCode === 'AI_UNCONFIGURED') {
     return new AiServiceError(
       'UNCONFIGURED',
@@ -91,7 +98,7 @@ export async function parseNotesToTaskCandidates(options: {
   if (!handledByCloudFunction) {
     let response: Response;
     try {
-      response = await fetch('/api/ai/parse-tasks', {
+      response = await apiFetch('/api/ai/parse-tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -186,7 +193,7 @@ export async function runProjectHealthAudit(options: {
     }
 
     if (!handledByCloudFunction) {
-      const response = await fetch('/api/ai/audit', {
+      const response = await apiFetch('/api/ai/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(boardSnapshot),

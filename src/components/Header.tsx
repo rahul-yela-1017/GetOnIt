@@ -139,6 +139,34 @@ export function Header({
         <div className="hidden shrink-0 items-center gap-2.5 sm:flex">
           <button
             type="button"
+            onClick={onOpenAccountModal}
+            aria-label={
+              syncMode === 'cloud_synced'
+                ? `Cloud Synced (${user.email ?? 'Account'})`
+                : syncMode === 'cloud_error'
+                  ? 'Sync Failed — open account settings'
+                  : 'Open account and cloud sync settings'
+            }
+            title={syncError ?? undefined}
+            className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] whitespace-nowrap ${
+              syncMode === 'cloud_synced'
+                ? 'border-emerald-200 bg-emerald-50/70 text-[#16A34A]'
+                : syncMode === 'cloud_error'
+                  ? 'border-red-200 bg-red-50 text-[#DC2626]'
+                  : 'border-[#E2E8F0] bg-white text-slate-700 hover:bg-[#F8FAFC]'
+            }`}
+          >
+            {syncMode === 'cloud_synced' ? (
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : syncMode === 'cloud_error' ? (
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{syncMode === 'cloud_synced' ? 'Cloud Synced' : syncMode === 'cloud_error' ? 'Sync Failed' : 'Account'}</span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenAiAssistant}
             className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 whitespace-nowrap"
           >

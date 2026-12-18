@@ -15,6 +15,7 @@ import type {
   TaskInput,
 } from '../schemas/validation';
 import { createDemoSeedData, type WorkspaceSnapshot } from '../data/seedData';
+import { apiFetch, isRemoteApiConfigured } from './apiBase';
 import { getInitials, pickAvatarColor } from '../utils/taskMetrics';
 import {
   generatePortalToken,
@@ -99,9 +100,15 @@ function writeSnapshot(snapshot: WorkspaceSnapshot): void {
 }
 
 async function syncSnapshotToLocalServer(snapshot: WorkspaceSnapshot): Promise<void> {
-  if (typeof window === 'undefined' || window.location.protocol === 'about:') return;
+  if (
+    typeof window === 'undefined' ||
+    window.location.protocol === 'about:' ||
+    isRemoteApiConfigured()
+  ) {
+    return;
+  }
   try {
-    await fetch('/api/workspace/sync', {
+    await apiFetch('/api/workspace/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(snapshot),
@@ -112,9 +119,15 @@ async function syncSnapshotToLocalServer(snapshot: WorkspaceSnapshot): Promise<v
 }
 
 async function fetchServerWorkspace(): Promise<WorkspaceSnapshot | null> {
-  if (typeof window === 'undefined' || window.location.protocol === 'about:') return null;
+  if (
+    typeof window === 'undefined' ||
+    window.location.protocol === 'about:' ||
+    isRemoteApiConfigured()
+  ) {
+    return null;
+  }
   try {
-    const res = await fetch('/api/workspace');
+    const res = await apiFetch('/api/workspace');
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<WorkspaceSnapshot>;
     if (!Array.isArray(data.projects)) return null;

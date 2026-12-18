@@ -81,3 +81,15 @@ firebase deploy --only hosting
 ```
 
 > **Note**: Do not treat this app as production-ready until you have created the Firebase project, enabled Google Sign-In, deployed `firestore.rules` and `firestore.indexes.json`, and configured the `GEMINI_API_KEY` secret in Google Secret Manager.
+
+## Netlify frontend + Render API
+
+Netlify serves the Vite build only; it cannot run the Express API or WebSocket server. The repository includes `netlify.toml` for the frontend and `render.yaml` for the Node API service. Cloud workspaces and member-portal data are read from Firestore by the authenticated API; the WebSocket server only handles live events.
+
+1. Connect this GitHub repository to Netlify. It will use `netlify.toml` to build `dist` and configure the API origin.
+2. In Render, create a Blueprint from this repository and deploy `render.yaml`. The service needs a Firebase service account JSON in the `FIREBASE_SERVICE_ACCOUNT_JSON` secret. Grant that service account only the Firestore access it needs. Never commit or paste the JSON key into chat.
+3. Set `GEMINI_API_KEY` in Render's secret settings if you want the Express AI fallback. Use a rotated key; the previous key was exposed in chat.
+4. Add the Firebase Web SDK values (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_FIREBASE_APP_ID`) in Netlify's environment variables, then redeploy. Add `getonit123.netlify.app` to Firebase Authentication's authorized domains.
+5. Confirm the Render service responds at `/api/health`. If its generated URL differs from the one in `netlify.toml`, update `VITE_API_BASE_URL` in Netlify to the actual Render origin and redeploy.
+
+The deployed cloud workspace requires Firebase sign-in. Local Demo Mode remains browser-local; its localStorage data is not shared with other browsers. Render's free service may sleep when idle, so the first API/WebSocket connection can take longer and live connections may reconnect after sleep.

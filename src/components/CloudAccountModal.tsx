@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AuthUserSummary, SyncMode } from '../types/domain';
 import { getFirebaseEnvConfig, isFirebaseConfigured } from '../services/firebaseConfig';
+import { apiUrl } from '../services/apiBase';
 
 interface CloudAccountModalProps {
   isOpen: boolean;
@@ -211,7 +212,7 @@ export function CloudAccountModal({
               </p>
             </div>
             <a
-              href="/api/download-project"
+              href={apiUrl('/api/download-project')}
               download="getonit-project.zip"
               className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
             >

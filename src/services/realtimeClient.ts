@@ -7,6 +7,7 @@ import type {
   TeamMember,
 } from '../types/domain';
 import type { ChatMessageInput, MemberUpdateInput } from '../schemas/validation';
+import { apiFetch, getFirebaseIdToken, webSocketUrl } from './apiBase';
 
 export interface PortalSessionData {
   project: Project;
@@ -26,7 +27,7 @@ export type RealtimeServerEvent =
   | { type: 'workspace:refresh'; projectId: string };
 
 export async function fetchPortalSession(portalToken: string): Promise<PortalSessionData> {
-  const res = await fetch(`/api/portal/${encodeURIComponent(portalToken)}`);
+  const res = await apiFetch(`/api/portal/${encodeURIComponent(portalToken)}`);
   const json = (await res.json()) as PortalSessionData & { message?: string };
   if (!res.ok) {
     throw new Error(json.message || 'Member portal link is invalid or has been revoked.');
@@ -39,7 +40,7 @@ export async function portalUpdateTaskStatus(
   taskId: string,
   status: TaskStatus
 ): Promise<TaskItem> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/portal/${encodeURIComponent(portalToken)}/tasks/${encodeURIComponent(taskId)}/status`,
     {
       method: 'POST',
@@ -58,7 +59,7 @@ export async function portalSubmitUpdate(
   portalToken: string,
   input: MemberUpdateInput
 ): Promise<MemberUpdate> {
-  const res = await fetch(`/api/portal/${encodeURIComponent(portalToken)}/updates`, {
+  const res = await apiFetch(`/api/portal/${encodeURIComponent(portalToken)}/updates`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -76,7 +77,7 @@ export async function postProjectChatMessage(
   input: ChatMessageInput,
   portalToken?: string
 ): Promise<ChatMessage> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/chat`, {
+  const res = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -101,10 +102,12 @@ export interface ProjectSocketConnection {
 export function connectProjectSocket(options: {
   projectId: string;
   actorId: string;
+  portalToken?: string;
+  getAuthToken?: () => Promise<string | null>;
   onEvent: (event: RealtimeServerEvent) => void;
   onStatusChange?: (connected: boolean) => void;
 }): ProjectSocketConnection {
-  const { projectId, actorId, onEvent, onStatusChange } = options;
+  const { projectId, actorId, portalToken, getAuthToken, onEvent, onStatusChange } = options;
 
   if (
     typeof window === 'undefined' ||
@@ -122,8 +125,7 @@ export function connectProjectSocket(options: {
 
   const connect = () => {
     if (closedByCaller) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws`;
+    const wsUrl = webSocketUrl('/ws');
 
     try {
       socket = new WebSocket(wsUrl);
@@ -135,13 +137,24 @@ export function connectProjectSocket(options: {
     socket.addEventListener('open', () => {
       retryDelay = 1000;
       onStatusChange?.(true);
-      socket?.send(
-        JSON.stringify({
-          type: 'join',
-          projectId,
-          actorId,
+      void (getAuthToken?.() ?? getFirebaseIdToken())
+        .then((authToken) => {
+          if (socket?.readyState === WebSocket.OPEN) {
+            socket.send(
+              JSON.stringify({
+                type: 'join',
+                projectId,
+                actorId,
+                authToken,
+                portalToken,
+              })
+            );
+          }
         })
-      );
+        .catch(() => {
+          onStatusChange?.(false);
+          socket?.close();
+        });
     });
 
     socket.addEventListener('message', (ev) => {

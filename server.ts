@@ -30,6 +30,14 @@ import {
   upsertChatMessage,
   upsertMemberUpdate,
 } from './src/utils/chatUtils.ts';
+import {
+  findPortalSession,
+  initializeFirebaseBackend,
+  loadWorkspaceForUser,
+  userCanAccessProject,
+  type DecodedIdToken,
+  type FirebaseBackend,
+} from './server/firebaseBackend.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -168,6 +176,60 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
 
 async function startServer() {
   const app = express();
+  const firebaseBackend: FirebaseBackend | null =
+    process.env.NODE_ENV === 'production' ? initializeFirebaseBackend() : null;
+  const allowedOrigins = new Set(
+    [
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      process.env.APP_URL,
+      ...(process.env.ALLOWED_ORIGINS ?? '').split(','),
+    ]
+      .filter((origin): origin is string => Boolean(origin?.trim()))
+      .map((origin) => new URL(origin.trim()).origin)
+  );
+
+  const verifyRequestUser = async (req: express.Request): Promise<DecodedIdToken | null> => {
+    if (!firebaseBackend) return null;
+    const match = /^Bearer\s+(.+)$/i.exec(req.get('authorization') ?? '');
+    if (!match) return null;
+    try {
+      return await firebaseBackend.auth.verifyIdToken(match[1]);
+    } catch {
+      return null;
+    }
+  };
+  const requireFirebaseAuth: express.RequestHandler = (req, res, next) => {
+    if (!firebaseBackend) {
+      next();
+      return;
+    }
+    void verifyRequestUser(req).then((user) => {
+      if (!user) {
+        res.status(401).json({ message: 'A valid Firebase sign-in is required.' });
+        return;
+      }
+      res.locals.firebaseUser = user;
+      next();
+    });
+  };
+
+  app.use((req, res, next) => {
+    const origin = req.get('origin');
+    if (origin && !allowedOrigins.has(origin)) {
+      return res.status(403).json({ message: 'Origin is not allowed.' });
+    }
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -211,11 +273,36 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
   // Workspace Sync, Member Portal Links & Real-Time Chat Endpoints
   // ============================================================================
 
-  app.get('/api/workspace', (_req, res) => {
+  app.get('/api/workspace', requireFirebaseAuth, (req, res) => {
+    if (firebaseBackend) {
+      const user = res.locals.firebaseUser as DecodedIdToken;
+      void loadWorkspaceForUser(firebaseBackend.db, user.uid)
+        .then((workspace) => res.json(workspace))
+        .catch((err: unknown) => {
+          console.error('Workspace load failed:', err);
+          res.status(500).json({ message: 'Unable to load the signed-in workspace.' });
+        });
+      return;
+    }
     res.json(serverWorkspace);
   });
 
-  app.post('/api/workspace/sync', (req, res) => {
+  app.post('/api/workspace/sync', requireFirebaseAuth, (req, res) => {
+    if (firebaseBackend) {
+      const user = res.locals.firebaseUser as DecodedIdToken;
+      void loadWorkspaceForUser(firebaseBackend.db, user.uid)
+        .then((workspace) => {
+          for (const project of workspace.projects) {
+            broadcastToProject(project.id, { type: 'workspace:refresh', projectId: project.id });
+          }
+          res.json({ ok: true });
+        })
+        .catch((err: unknown) => {
+          console.error('Workspace refresh failed:', err);
+          res.status(500).json({ message: 'Unable to refresh workspace connections.' });
+        });
+      return;
+    }
     const body = req.body as Partial<WorkspaceSnapshot> | null;
     if (!body || !Array.isArray(body.projects)) {
       return res.status(400).json({ message: 'Invalid workspace sync payload.' });
@@ -257,7 +344,22 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     return res.json({ ok: true });
   });
 
-  app.get('/api/portal/:token', (req, res) => {
+  app.get('/api/portal/:token', async (req, res) => {
+    if (firebaseBackend) {
+      try {
+        const session = await findPortalSession(firebaseBackend.db, req.params.token);
+        if (!session) {
+          return res.status(404).json({
+            message: 'Member portal link not found or member was removed.',
+          });
+        }
+        return res.json(session);
+      } catch (err) {
+        console.error('Portal session load failed:', err);
+        return res.status(500).json({ message: 'Unable to load the member portal.' });
+      }
+    }
+
     const resolved = findMemberByPortalToken(req.params.token);
     if (!resolved) {
       return res.status(404).json({
@@ -276,15 +378,52 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     });
   });
 
-  app.post('/api/portal/:token/tasks/:taskId/status', (req, res) => {
-    const resolved = findMemberByPortalToken(req.params.token);
-    if (!resolved) {
-      return res.status(404).json({ message: 'Invalid member portal link.' });
-    }
-
+  app.post('/api/portal/:token/tasks/:taskId/status', async (req, res) => {
     const statusParse = z.object({ status: z.enum(TASK_STATUSES) }).safeParse(req.body);
     if (!statusParse.success) {
       return res.status(400).json({ message: 'Invalid task status.' });
+    }
+
+    if (firebaseBackend) {
+      try {
+        const session = await findPortalSession(firebaseBackend.db, req.params.token);
+        if (!session) {
+          return res.status(404).json({ message: 'Invalid member portal link.' });
+        }
+        const taskRef = firebaseBackend.db
+          .collection('projects')
+          .doc(session.project.id)
+          .collection('tasks')
+          .doc(req.params.taskId);
+        const taskDoc = await taskRef.get();
+        if (!taskDoc.exists) {
+          return res.status(404).json({ message: 'Task not found in this project.' });
+        }
+        const updatedTask: TaskItem = {
+          ...(taskDoc.data() as Omit<TaskItem, 'id'>),
+          id: taskDoc.id,
+          status: statusParse.data.status,
+          updatedAt: new Date().toISOString(),
+        };
+        await taskRef.update({
+          status: updatedTask.status,
+          updatedAt: updatedTask.updatedAt,
+        });
+        broadcastToProject(session.project.id, {
+          type: 'task:updated',
+          projectId: session.project.id,
+          task: updatedTask,
+        });
+        return res.json({ task: updatedTask });
+      } catch (err) {
+        console.error('Portal task update failed:', err);
+        return res.status(500).json({ message: 'Unable to update the task.' });
+      }
+    }
+
+    const resolved = findMemberByPortalToken(req.params.token);
+    if (!resolved) {
+      return res.status(404).json({ message: 'Invalid member portal link.' });
     }
 
     const { project } = resolved;
@@ -311,17 +450,57 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     return res.json({ task: updatedTask });
   });
 
-  app.post('/api/portal/:token/updates', (req, res) => {
-    const resolved = findMemberByPortalToken(req.params.token);
-    if (!resolved) {
-      return res.status(404).json({ message: 'Invalid member portal link.' });
-    }
-
+  app.post('/api/portal/:token/updates', async (req, res) => {
     const parsed = memberUpdateInputSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
         message: parsed.error.issues[0]?.message ?? 'Invalid update payload.',
       });
+    }
+
+    if (firebaseBackend) {
+      try {
+        const session = await findPortalSession(firebaseBackend.db, req.params.token);
+        if (!session) {
+          return res.status(404).json({ message: 'Invalid member portal link.' });
+        }
+        const linkedTask = parsed.data.taskId
+          ? session.tasks.find((task) => task.id === parsed.data.taskId) ?? null
+          : null;
+        const update: MemberUpdate = {
+          id: createServerId('upd'),
+          projectId: session.project.id,
+          memberId: session.member.id,
+          memberName: session.member.name,
+          memberInitials: session.member.initials,
+          memberAvatarColor: session.member.avatarColor,
+          taskId: linkedTask?.id ?? null,
+          taskTitle: linkedTask?.title ?? null,
+          statusTag: parsed.data.statusTag,
+          message: parsed.data.message.trim(),
+          createdAt: new Date().toISOString(),
+        };
+        await firebaseBackend.db
+          .collection('projects')
+          .doc(session.project.id)
+          .collection('updates')
+          .doc(update.id)
+          .set(update);
+        broadcastToProject(session.project.id, {
+          type: 'update:created',
+          projectId: session.project.id,
+          update,
+        });
+        return res.json({ update });
+      } catch (err) {
+        console.error('Portal update submission failed:', err);
+        return res.status(500).json({ message: 'Unable to submit the update.' });
+      }
+    }
+
+    const resolved = findMemberByPortalToken(req.params.token);
+    if (!resolved) {
+      return res.status(404).json({ message: 'Invalid member portal link.' });
     }
 
     const { project, member } = resolved;
@@ -358,13 +537,8 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     return res.json({ update });
   });
 
-  app.post('/api/projects/:projectId/chat', (req, res) => {
+  app.post('/api/projects/:projectId/chat', async (req, res) => {
     const { projectId } = req.params;
-    const project = serverWorkspace.projects.find((p) => p.id === projectId);
-    if (!project) {
-      return res.status(404).json({ error: 'Project not found.' });
-    }
-
     const bodySchema = chatMessageInputSchema.extend({
       senderId: z.string().trim().min(1),
       portalToken: z.string().optional(),
@@ -376,7 +550,31 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
       });
     }
 
-    const members = serverWorkspace.membersByProject[projectId] ?? [];
+    let members: TeamMember[];
+    let projectData: Project | undefined;
+    if (firebaseBackend) {
+      try {
+        const projectDoc = await firebaseBackend.db.collection('projects').doc(projectId).get();
+        const projectRecord = projectDoc.data();
+        if (!projectDoc.exists || !projectRecord) {
+          return res.status(404).json({ error: 'Project not found.' });
+        }
+        projectData = { ...projectRecord, id: projectId } as Project;
+        const memberSnapshot = await projectDoc.ref.collection('members').get();
+        members = memberSnapshot.docs.map(
+          (memberDoc) => ({ ...memberDoc.data(), id: memberDoc.id } as TeamMember)
+        );
+      } catch (err) {
+        console.error('Project chat load failed:', err);
+        return res.status(500).json({ error: 'Unable to load project chat.' });
+      }
+    } else {
+      members = serverWorkspace.membersByProject[projectId] ?? [];
+      if (!serverWorkspace.projects.some((item) => item.id === projectId)) {
+        return res.status(404).json({ error: 'Project not found.' });
+      }
+    }
+
     let senderName = 'Project Admin';
     let senderInitials = 'PA';
     let senderAvatarColor = '#0F172A';
@@ -387,12 +585,38 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
       if (!member) {
         return res.status(403).json({ error: 'Sender is not a member of this project.' });
       }
-      if (parsed.data.portalToken && member.portalToken !== parsed.data.portalToken) {
+      if (firebaseBackend) {
+        if (!parsed.data.portalToken) {
+          return res.status(403).json({ error: 'Invalid portal token for sender.' });
+        }
+        try {
+          const portalSession = await findPortalSession(firebaseBackend.db, parsed.data.portalToken);
+          if (
+            !portalSession ||
+            portalSession.project.id !== projectId ||
+            portalSession.member.id !== member.id
+          ) {
+            return res.status(403).json({ error: 'Invalid portal token for sender.' });
+          }
+        } catch (err) {
+          console.error('Portal chat authorization failed:', err);
+          return res.status(500).json({ error: 'Unable to authorize the chat message.' });
+        }
+      }
+      if (!firebaseBackend && parsed.data.portalToken && member.portalToken !== parsed.data.portalToken) {
         return res.status(403).json({ error: 'Invalid portal token for sender.' });
       }
       senderName = member.name;
       senderInitials = member.initials;
       senderAvatarColor = member.avatarColor;
+    } else if (firebaseBackend) {
+      const user = await verifyRequestUser(req);
+      if (!user) {
+        return res.status(401).json({ error: 'A valid Firebase sign-in is required.' });
+      }
+      if (!userCanAccessProject(projectData, user.uid)) {
+        return res.status(403).json({ error: 'You do not have access to this project.' });
+      }
     }
 
     if (parsed.data.channelType === 'dm') {
@@ -425,10 +649,24 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
       createdAt: new Date().toISOString(),
     };
 
-    serverWorkspace.messagesByProject[projectId] = upsertChatMessage(
-      serverWorkspace.messagesByProject[projectId] ?? [],
-      chatMessage
-    );
+    if (firebaseBackend) {
+      try {
+        await firebaseBackend.db
+          .collection('projects')
+          .doc(projectId)
+          .collection('messages')
+          .doc(chatMessage.id)
+          .set(chatMessage);
+      } catch (err) {
+        console.error('Project chat message save failed:', err);
+        return res.status(500).json({ error: 'Unable to save the chat message.' });
+      }
+    } else {
+      serverWorkspace.messagesByProject[projectId] = upsertChatMessage(
+        serverWorkspace.messagesByProject[projectId] ?? [],
+        chatMessage
+      );
+    }
 
     broadcastToProject(projectId, {
       type: 'chat:message',
@@ -443,7 +681,7 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
   // Server-Side Gemini Interactions API Endpoints
   // ============================================================================
 
-  app.post('/api/ai/parse-tasks', async (req, res) => {
+  app.post('/api/ai/parse-tasks', requireFirebaseAuth, async (req, res) => {
     const parsedReq = parseTasksRequestSchema.safeParse(req.body);
     if (!parsedReq.success) {
       return res.status(400).json({
@@ -544,7 +782,7 @@ Rules:
     }
   });
 
-  app.post('/api/ai/audit', async (req, res) => {
+  app.post('/api/ai/audit', requireFirebaseAuth, async (req, res) => {
     const parsedReq = auditRequestSchema.safeParse(req.body);
     if (!parsedReq.success) {
       return res.status(400).json({
@@ -641,52 +879,96 @@ Return JSON with:
 
   // Attach HTTP + WebSocket server on port 3000
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws',
+    verifyClient: (info, callback) => {
+      if (!info.origin || allowedOrigins.has(info.origin)) {
+        callback(true);
+        return;
+      }
+      callback(false, 403, 'Origin is not allowed.');
+    },
+  });
 
   wss.on('connection', (ws) => {
     clientsBySocket.set(ws, { ws, projectId: null, actorId: null });
 
     ws.on('message', (raw) => {
-      try {
-        const msg = JSON.parse(String(raw)) as {
+      const handleMessage = async () => {
+        let msg: {
           type?: string;
           projectId?: string;
           actorId?: string;
+          authToken?: string | null;
+          portalToken?: string;
         };
-        if (msg.type === 'join' && typeof msg.projectId === 'string' && typeof msg.actorId === 'string') {
-          const prevMeta = clientsBySocket.get(ws);
-          if (prevMeta?.projectId && socketsByProject.has(prevMeta.projectId)) {
-            socketsByProject.get(prevMeta.projectId)!.delete(ws);
-            broadcastToProject(prevMeta.projectId, {
-              type: 'presence:update',
-              projectId: prevMeta.projectId,
-              onlineActorIds: getOnlineActorIds(prevMeta.projectId),
-            });
-          }
+        try {
+          msg = JSON.parse(String(raw));
+        } catch {
+          ws.close(1003, 'Invalid WebSocket message.');
+          return;
+        }
+        if (msg.type !== 'join' || typeof msg.projectId !== 'string' || typeof msg.actorId !== 'string') {
+          ws.close(1008, 'A valid room join is required.');
+          return;
+        }
 
-          clientsBySocket.set(ws, { ws, projectId: msg.projectId, actorId: msg.actorId });
-          if (!socketsByProject.has(msg.projectId)) {
-            socketsByProject.set(msg.projectId, new Set());
+        if (firebaseBackend) {
+          try {
+            let authorized = false;
+            if (msg.actorId === ADMIN_PARTICIPANT_ID && msg.authToken) {
+              const user = await firebaseBackend.auth.verifyIdToken(msg.authToken);
+              const projectDoc = await firebaseBackend.db.collection('projects').doc(msg.projectId).get();
+              authorized =
+                projectDoc.exists && userCanAccessProject(projectDoc.data(), user.uid);
+            } else if (msg.actorId !== ADMIN_PARTICIPANT_ID && msg.portalToken) {
+              const session = await findPortalSession(firebaseBackend.db, msg.portalToken);
+              authorized =
+                session?.project.id === msg.projectId && session.member.id === msg.actorId;
+            }
+            if (!authorized) {
+              ws.close(1008, 'You are not authorized to join this project.');
+              return;
+            }
+          } catch (err) {
+            console.error('WebSocket authorization failed:', err);
+            ws.close(1011, 'Unable to authorize this connection.');
+            return;
           }
-          socketsByProject.get(msg.projectId)!.add(ws);
+        }
 
-          const onlineActorIds = getOnlineActorIds(msg.projectId);
-          ws.send(
-            JSON.stringify({
-              type: 'room:joined',
-              projectId: msg.projectId,
-              onlineActorIds,
-            })
-          );
-          broadcastToProject(msg.projectId, {
+        const prevMeta = clientsBySocket.get(ws);
+        if (prevMeta?.projectId && socketsByProject.has(prevMeta.projectId)) {
+          socketsByProject.get(prevMeta.projectId)!.delete(ws);
+          broadcastToProject(prevMeta.projectId, {
             type: 'presence:update',
-            projectId: msg.projectId,
-            onlineActorIds,
+            projectId: prevMeta.projectId,
+            onlineActorIds: getOnlineActorIds(prevMeta.projectId),
           });
         }
-      } catch {
-        // Ignore invalid WS messages
-      }
+
+        clientsBySocket.set(ws, { ws, projectId: msg.projectId, actorId: msg.actorId });
+        if (!socketsByProject.has(msg.projectId)) {
+          socketsByProject.set(msg.projectId, new Set());
+        }
+        socketsByProject.get(msg.projectId)!.add(ws);
+
+        const onlineActorIds = getOnlineActorIds(msg.projectId);
+        ws.send(
+          JSON.stringify({
+            type: 'room:joined',
+            projectId: msg.projectId,
+            onlineActorIds,
+          })
+        );
+        broadcastToProject(msg.projectId, {
+          type: 'presence:update',
+          projectId: msg.projectId,
+          onlineActorIds,
+        });
+      };
+      void handleMessage();
     });
 
     ws.on('close', () => {

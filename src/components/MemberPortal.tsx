@@ -98,6 +98,7 @@ export function MemberPortal({ portalToken, onExitPortal }: MemberPortalProps) {
     const conn = connectProjectSocket({
       projectId: project.id,
       actorId: member.id,
+      portalToken,
       onStatusChange: setWsConnected,
       onEvent: (event) => {
         if (event.type === 'room:joined' || event.type === 'presence:update') {

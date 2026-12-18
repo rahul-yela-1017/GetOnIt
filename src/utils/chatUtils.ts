@@ -4,9 +4,14 @@ export const ADMIN_PARTICIPANT_ID = 'admin';
 
 export function generatePortalToken(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    return crypto.randomUUID().replace(/-/g, '');
   }
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Secure randomness is required to generate member portal links.');
+  }
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
 }
 
 export function buildMemberPortalUrl(origin: string, portalToken: string): string {
