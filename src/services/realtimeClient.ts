@@ -7,7 +7,6 @@ import type {
   TeamMember,
 } from '../types/domain';
 import type { ChatMessageInput, MemberUpdateInput } from '../schemas/validation';
-import { isFirebaseConfigured } from './firebaseConfig';
 
 export interface PortalSessionData {
   project: Project;
@@ -26,33 +25,7 @@ export type RealtimeServerEvent =
   | { type: 'task:updated'; projectId: string; task: TaskItem }
   | { type: 'workspace:refresh'; projectId: string };
 
-function getFunctionsBaseUrl(): string {
-  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
-  const region = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || 'us-central1';
-  if (projectId && typeof window !== 'undefined') {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return `http://127.0.0.1:5001/${projectId}/${region}`;
-    }
-    return `https://${region}-${projectId}.cloudfunctions.net`;
-  }
-  return '';
-}
-
-function useCloudFunctions(): boolean {
-  return isFirebaseConfigured();
-}
-
 export async function fetchPortalSession(portalToken: string): Promise<PortalSessionData> {
-  if (useCloudFunctions()) {
-    const baseUrl = getFunctionsBaseUrl();
-    const res = await fetch(`${baseUrl}/portalFetchSession/${encodeURIComponent(portalToken)}`);
-    const json = (await res.json()) as PortalSessionData & { message?: string };
-    if (!res.ok) {
-      throw new Error(json.message || 'Member portal link is invalid or has been revoked.');
-    }
-    return json;
-  }
-
   const res = await fetch(`/api/portal/${encodeURIComponent(portalToken)}`);
   const json = (await res.json()) as PortalSessionData & { message?: string };
   if (!res.ok) {
@@ -66,20 +39,6 @@ export async function portalUpdateTaskStatus(
   taskId: string,
   status: TaskStatus
 ): Promise<TaskItem> {
-  if (useCloudFunctions()) {
-    const baseUrl = getFunctionsBaseUrl();
-    const res = await fetch(`${baseUrl}/portalUpdateTaskStatus/${encodeURIComponent(portalToken)}/${encodeURIComponent(taskId)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    });
-    const json = (await res.json()) as { task?: TaskItem; message?: string };
-    if (!res.ok || !json.task) {
-      throw new Error(json.message || 'Unable to update task status.');
-    }
-    return json.task;
-  }
-
   const res = await fetch(
     `/api/portal/${encodeURIComponent(portalToken)}/tasks/${encodeURIComponent(taskId)}/status`,
     {
@@ -99,20 +58,6 @@ export async function portalSubmitUpdate(
   portalToken: string,
   input: MemberUpdateInput
 ): Promise<MemberUpdate> {
-  if (useCloudFunctions()) {
-    const baseUrl = getFunctionsBaseUrl();
-    const res = await fetch(`${baseUrl}/portalSubmitUpdate/${encodeURIComponent(portalToken)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    const json = (await res.json()) as { update?: MemberUpdate; message?: string };
-    if (!res.ok || !json.update) {
-      throw new Error(json.message || 'Unable to submit update.');
-    }
-    return json.update;
-  }
-
   const res = await fetch(`/api/portal/${encodeURIComponent(portalToken)}/updates`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,26 +76,6 @@ export async function postProjectChatMessage(
   input: ChatMessageInput,
   portalToken?: string
 ): Promise<ChatMessage> {
-  if (useCloudFunctions() && portalToken) {
-    const baseUrl = getFunctionsBaseUrl();
-    const res = await fetch(`${baseUrl}/portalSendChatMessage/${encodeURIComponent(portalToken)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        projectId,
-        senderId,
-        channelType: input.channelType,
-        recipientId: input.recipientId,
-        text: input.text,
-      }),
-    });
-    const json = (await res.json()) as { message?: ChatMessage; error?: string };
-    if (!res.ok || !json.message) {
-      throw new Error(json.error || 'Unable to send chat message.');
-    }
-    return json.message;
-  }
-
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

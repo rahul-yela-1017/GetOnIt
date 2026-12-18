@@ -29,7 +29,7 @@ import type {
 } from '../schemas/validation';
 import { createDemoSeedData, type WorkspaceSnapshot } from '../data/seedData';
 import { getInitials, pickAvatarColor } from '../utils/taskMetrics';
-import { generatePortalToken, encryptPortalToken, getThreadIdForSelection } from '../utils/chatUtils';
+import { generatePortalToken, getThreadIdForSelection } from '../utils/chatUtils';
 
 function createDocId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -73,13 +73,11 @@ export class FirestoreDataAdapter implements DataStoreAdapter {
         for (const m of seed.membersByProject[p.id]) {
           const mid = createDocId('mem');
           memberIdMap.set(m.id, mid);
-          const rawToken = generatePortalToken();
-          const encryptedToken = await encryptPortalToken(rawToken, cloudProjectId);
           const cm: TeamMember = {
             ...m,
             id: mid,
             projectId: cloudProjectId,
-            portalToken: encryptedToken,
+            portalToken: generatePortalToken(),
           };
           cloudMembers.push(cm);
           batch.set(doc(this.db, 'projects', cloudProjectId, 'members', mid), cm);
@@ -146,21 +144,14 @@ export class FirestoreDataAdapter implements DataStoreAdapter {
           ),
         ]);
 
-        membersByProject[pDoc.id] = await Promise.all(
-          membersSnap.docs.map(async (mDoc) => {
-            const data = mDoc.data() as Omit<TeamMember, 'id'>;
-            let token = data.portalToken;
-            if (!token) {
-              const rawToken = generatePortalToken();
-              token = await encryptPortalToken(rawToken, pDoc.id);
-            }
-            return {
-              ...data,
-              id: mDoc.id,
-              portalToken: token,
-            };
-          })
-        );
+        membersByProject[pDoc.id] = membersSnap.docs.map((mDoc) => {
+          const data = mDoc.data() as Omit<TeamMember, 'id'>;
+          return {
+            ...data,
+            id: mDoc.id,
+            portalToken: data.portalToken || generatePortalToken(),
+          };
+        });
         tasksByProject[pDoc.id] = tasksSnap.docs.map((tDoc) => ({
           ...(tDoc.data() as Omit<TaskItem, 'id'>),
           id: tDoc.id,
@@ -240,8 +231,6 @@ export class FirestoreDataAdapter implements DataStoreAdapter {
   async addMember(projectId: string, input: MemberInput): Promise<TeamMember> {
     const id = createDocId('mem');
     const cleanName = input.name.trim();
-    const rawToken = generatePortalToken();
-    const encryptedToken = await encryptPortalToken(rawToken, projectId);
     const member: TeamMember = {
       id,
       projectId,
@@ -249,7 +238,7 @@ export class FirestoreDataAdapter implements DataStoreAdapter {
       role: input.role.trim(),
       initials: getInitials(cleanName),
       avatarColor: pickAvatarColor(cleanName),
-      portalToken: encryptedToken,
+      portalToken: generatePortalToken(),
       createdAt: new Date().toISOString(),
     };
     await setDoc(doc(this.db, 'projects', projectId, 'members', id), member);

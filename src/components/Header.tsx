@@ -1,11 +1,9 @@
 import {
   AlertCircle,
   Cloud,
-  HardDrive,
-  Image,
   Plus,
-  RefreshCw,
   Sparkles,
+  WifiOff,
 } from 'lucide-react';
 import type { AuthUserSummary, Project, SyncMode } from '../types/domain';
 
@@ -61,7 +59,7 @@ export function Header({
                     ? `Cloud Synced (${user.email ?? 'Account'})`
                     : syncMode === 'cloud_error'
                       ? 'Sync Failed — click for options'
-                      : 'Local Demo Mode — click for account and sync settings'
+                      : 'Offline — click for account and sync settings'
                 }
                 className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
                   syncMode === 'cloud_synced'
@@ -83,8 +81,8 @@ export function Header({
                   </>
                 ) : (
                   <>
-                    <HardDrive className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-                    <span>Local Demo Mode</span>
+                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                    <span>Offline</span>
                   </>
                 )}
               </button>
@@ -137,66 +135,8 @@ export function Header({
           </div>
         </div>
 
-        {/* Desktop Right Actions: Sync Status + AI Assistant */}
+        {/* Desktop Right Actions: AI Assistant */}
         <div className="hidden shrink-0 items-center gap-2.5 sm:flex">
-          {syncMode === 'cloud_error' ? (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onOpenAccountModal}
-                title={syncError ?? 'Cloud sync failed'}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] whitespace-nowrap"
-              >
-                <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Sync Failed</span>
-              </button>
-              <button
-                type="button"
-                onClick={onRetrySync}
-                aria-label="Retry cloud sync"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-700 hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-              >
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenAccountModal}
-              aria-label={
-                syncMode === 'cloud_synced'
-                  ? `Cloud Synced (${user.email ?? 'Account'})`
-                  : syncMode === 'cloud_syncing'
-                    ? 'Syncing with Cloud'
-                    : 'Local Demo Mode — click for account and sync settings'
-              }
-              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] whitespace-nowrap ${
-                syncMode === 'cloud_synced'
-                  ? 'border-emerald-200 bg-emerald-50/70 text-[#16A34A] hover:bg-emerald-50'
-                  : syncMode === 'cloud_syncing'
-                    ? 'border-blue-200 bg-blue-50 text-[#2563EB]'
-                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {syncMode === 'cloud_synced' ? (
-                <>
-                  <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Cloud Synced</span>
-                </>
-              ) : syncMode === 'cloud_syncing' ? (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                  <span>Syncing...</span>
-                </>
-              ) : (
-                <>
-                  <HardDrive className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-                  <span>Local Demo Mode</span>
-                </>
-              )}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onOpenAiAssistant}

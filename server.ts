@@ -72,80 +72,14 @@ function broadcastToProject(projectId: string, payload: unknown) {
   }
 }
 
-const PORTAL_TOKEN_VERSION = 'v1';
-const PORTAL_TOKEN_SEPARATOR = '.';
-
-async function deriveEncryptionKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
-  const encoder = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits', 'deriveKey']
-  );
-
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100000,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
-}
-
-async function decryptPortalToken(encryptedToken: string, projectId: string): Promise<string | null> {
-  try {
-    if (!encryptedToken.startsWith(`${PORTAL_TOKEN_VERSION}${PORTAL_TOKEN_SEPARATOR}`)) {
-      return encryptedToken;
-    }
-
-    const base64 = encryptedToken.slice(PORTAL_TOKEN_VERSION.length + PORTAL_TOKEN_SEPARATOR.length);
-    const combined = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-
-    if (combined.length < 16 + 12 + 1) {
-      return null;
-    }
-
-    const salt = combined.slice(0, 16);
-    const iv = combined.slice(16, 16 + 12);
-    const encrypted = combined.slice(16 + 12);
-
-    const secret = process.env.PORTAL_ENCRYPTION_SECRET || 'default-secret-change-in-production';
-    const password = `${projectId}-${secret}`;
-    const key = await deriveEncryptionKey(password, salt);
-
-    const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      encrypted
-    );
-
-    const decoder = new TextDecoder();
-    return decoder.decode(decrypted);
-  } catch {
-    return null;
-  }
-}
-
-async function findMemberByPortalToken(
+function findMemberByPortalToken(
   token: string
-): Promise<{ project: Project; member: TeamMember } | null> {
+): { project: Project; member: TeamMember } | null {
   for (const project of serverWorkspace.projects) {
-    const urlToken = await decryptPortalToken(token, project.id);
-    if (!urlToken) continue;
-
     const members = serverWorkspace.membersByProject[project.id] ?? [];
-    for (const member of members) {
-      const decrypted = await decryptPortalToken(member.portalToken, project.id);
-      if (decrypted === urlToken) {
-        return { project, member };
-      }
+    const found = members.find((m) => m.portalToken === token);
+    if (found) {
+      return { project, member: found };
     }
   }
   return null;
@@ -323,8 +257,8 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     return res.json({ ok: true });
   });
 
-  app.get('/api/portal/:token', async (req, res) => {
-    const resolved = await findMemberByPortalToken(req.params.token);
+  app.get('/api/portal/:token', (req, res) => {
+    const resolved = findMemberByPortalToken(req.params.token);
     if (!resolved) {
       return res.status(404).json({
         message: 'Member portal link not found or member was removed.',
@@ -342,8 +276,8 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     });
   });
 
-  app.post('/api/portal/:token/tasks/:taskId/status', async (req, res) => {
-    const resolved = await findMemberByPortalToken(req.params.token);
+  app.post('/api/portal/:token/tasks/:taskId/status', (req, res) => {
+    const resolved = findMemberByPortalToken(req.params.token);
     if (!resolved) {
       return res.status(404).json({ message: 'Invalid member portal link.' });
     }
@@ -377,8 +311,8 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
     return res.json({ task: updatedTask });
   });
 
-  app.post('/api/portal/:token/updates', async (req, res) => {
-    const resolved = await findMemberByPortalToken(req.params.token);
+  app.post('/api/portal/:token/updates', (req, res) => {
+    const resolved = findMemberByPortalToken(req.params.token);
     if (!resolved) {
       return res.status(404).json({ message: 'Invalid member portal link.' });
     }

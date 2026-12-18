@@ -116,13 +116,6 @@ export function CloudAccountModal({
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Retry Cloud Sync</span>
               </button>
-              <button
-                type="button"
-                onClick={onSwitchToLocalDemo}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <span>Work Offline in Local Demo Mode</span>
-              </button>
             </div>
           )}
         </div>
@@ -170,7 +163,7 @@ export function CloudAccountModal({
                   className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 text-sm font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
-                  <span>Sign Out (Switch to Local Demo)</span>
+                  <span>Sign Out</span>
                 </button>
               </div>
             )
@@ -207,24 +200,7 @@ export function CloudAccountModal({
             </div>
           )}
 
-          {syncMode === 'local_demo' && (
-            <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-4 py-3">
-              <div>
-                <p className="text-xs font-semibold text-[#0F172A]">Reset Local Demo Data</p>
-                <p className="text-[11px] text-slate-500">
-                  Restore the sample &ldquo;Hack Day 2026 — Sprint 1&rdquo; workspace.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onRequestResetDemo}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-semibold text-[#0F172A] hover:bg-slate-100"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset Demo</span>
-              </button>
-            </div>
-          )}
+          
 
           <div className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3">
             <div>

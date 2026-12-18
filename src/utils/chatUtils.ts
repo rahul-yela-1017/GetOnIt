@@ -1,9 +1,18 @@
 import type { ChatMessage, ChatParticipant, MemberUpdate, TeamMember } from '../types/domain';
-import { generatePortalToken, buildMemberPortalUrl, encryptPortalToken, decryptPortalToken } from './crypto';
 
 export const ADMIN_PARTICIPANT_ID = 'admin';
 
-export { generatePortalToken, buildMemberPortalUrl, encryptPortalToken, decryptPortalToken };
+export function generatePortalToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function buildMemberPortalUrl(origin: string, portalToken: string): string {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  return `${cleanOrigin}/?portal=${encodeURIComponent(portalToken)}`;
+}
 
 export function buildDmThreadId(participantA: string, participantB: string): string {
   const [first, second] = [participantA, participantB].sort();

@@ -18,7 +18,6 @@ import { createDemoSeedData, type WorkspaceSnapshot } from '../data/seedData';
 import { getInitials, pickAvatarColor } from '../utils/taskMetrics';
 import {
   generatePortalToken,
-  encryptPortalToken,
   getThreadIdForSelection,
   upsertChatMessage,
   upsertMemberUpdate,
@@ -233,8 +232,6 @@ export class LocalStorageAdapter implements DataStoreAdapter {
   async addMember(projectId: string, input: MemberInput): Promise<TeamMember> {
     const snap = readSnapshot(this.userId);
     const cleanName = input.name.trim();
-    const rawToken = generatePortalToken();
-    const encryptedToken = await encryptPortalToken(rawToken, projectId);
     const member: TeamMember = {
       id: createId('mem'),
       projectId,
@@ -242,7 +239,7 @@ export class LocalStorageAdapter implements DataStoreAdapter {
       role: input.role.trim(),
       initials: getInitials(cleanName),
       avatarColor: pickAvatarColor(cleanName),
-      portalToken: encryptedToken,
+      portalToken: generatePortalToken(),
       createdAt: new Date().toISOString(),
     };
     const existing = snap.membersByProject[projectId] ?? [];

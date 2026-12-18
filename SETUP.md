@@ -40,7 +40,6 @@ Open `http://localhost:3000`.
      - `VITE_FIREBASE_MESSAGING_SENDER_ID`
      - `VITE_FIREBASE_APP_ID`
      - `VITE_FIREBASE_FUNCTIONS_REGION` (default: `us-central1`)
-     - `VITE_PORTAL_ENCRYPTION_SECRET` (generate a strong random string, 32+ chars)
 
 ---
 
@@ -56,9 +55,9 @@ firebase deploy --only firestore:rules,firestore:indexes
 
 ---
 
-## 4. Configure Secrets & Deploy Cloud Functions
+## 4. Configure Gemini Secret & Deploy Cloud Functions
 
-Never place `GEMINI_API_KEY` or `PORTAL_ENCRYPTION_SECRET` in `VITE_*` frontend variables. Store them in Google Secret Manager for Firebase Cloud Functions:
+Never place `GEMINI_API_KEY` in `VITE_*` frontend variables. Store it in Google Secret Manager for Firebase Cloud Functions:
 
 ```bash
 cd functions
@@ -67,29 +66,13 @@ npm run build
 cd ..
 
 firebase functions:secrets:set GEMINI_API_KEY
-firebase functions:secrets:set PORTAL_ENCRYPTION_SECRET
 firebase deploy --only functions
 ```
 
-**Portal Encryption Secret**: This secret is used to encrypt member portal tokens in URLs. Generate a strong random string (32+ characters) for production use. The same secret must be set in both:
-- Client environment: `VITE_PORTAL_ENCRYPTION_SECRET` (in `.env`)
-- Firebase Functions: `PORTAL_ENCRYPTION_SECRET` (via `firebase functions:secrets:set`)
-
 ---
 
-## 5. Production Build & Hosting (Netlify / Vercel / Firebase Hosting)
+## 5. Production Build & Hosting
 
-### Netlify / Vercel (Static Hosting)
-The app works on static hosts like Netlify or Vercel because the **Member Portal API uses Firebase Cloud Functions** (deployed in step 4). No Express server is needed.
-
-```bash
-npm run lint
-npm test
-npm run build
-# Deploy the `dist/` folder to Netlify/Vercel
-```
-
-### Firebase Hosting
 ```bash
 npm run lint
 npm test
@@ -97,4 +80,4 @@ npm run build
 firebase deploy --only hosting
 ```
 
-> **Note**: Do not treat this app as production-ready until you have created the Firebase project, enabled Google Sign-In, deployed `firestore.rules` and `firestore.indexes.json`, and configured the `GEMINI_API_KEY` and `PORTAL_ENCRYPTION_SECRET` secrets in Google Secret Manager.
+> **Note**: Do not treat this app as production-ready until you have created the Firebase project, enabled Google Sign-In, deployed `firestore.rules` and `firestore.indexes.json`, and configured the `GEMINI_API_KEY` secret in Google Secret Manager.
